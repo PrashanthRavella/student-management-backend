@@ -1,0 +1,7 @@
+using './main.bicep'
+
+param prefix = 'studentportal'
+param location = 'centralus'
+param dbAdminLogin = 'studentadmin'
+// Pass dbAdminPassword at deployment time from a secure environment variable.
+param minReplicas = 0
