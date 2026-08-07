@@ -13,7 +13,7 @@ The frontend calls `/api` on its own origin. Nginx proxies those requests to the
 
 ## Initial deployment
 
-The infrastructure workflow in the backend repository is the recommended entry point. It initially deploys Microsoft's public Container Apps placeholder image; the backend and frontend CD workflows replace those images after their first successful builds.
+Run the initial infrastructure deployment interactively from an authenticated administrator workstation. This keeps broad resource-creation and role-assignment permissions out of GitHub Actions. The template initially deploys Microsoft's public Container Apps placeholder image; the backend and frontend CD workflows replace those images after their first successful builds.
 
 Create a protected GitHub environment named `production` in both repositories. Required environment secrets:
 
@@ -27,9 +27,9 @@ Required backend **repository-level** variables:
 - `AZURE_PREFIX` (3-16 lowercase characters, for example `studentportal`)
 - `AZURE_DEPLOYMENT_PRINCIPAL_OBJECT_ID` (the Entra service principal object ID, not its client ID)
 
-Before running the workflow, create the resource group, register the required providers, and grant the GitHub deployment service principal `Contributor` plus `Role Based Access Control Administrator` on that resource group. Resource-group scope avoids granting subscription-wide deployment rights.
+Before deploying, create the resource group and register the required providers. Run `az deployment group what-if` and review the resource changes before `az deployment group create`. The signed-in administrator creates the narrowly scoped assignments declared by Bicep: repository-writer access on one registry and Container Apps Contributor on only the two application resources. GitHub Actions receives no subscription-wide or resource-group-wide Contributor access.
 
-After the infrastructure workflow finishes, copy its output names into repository-level variables in both repositories:
+After the infrastructure deployment finishes, copy its output names into repository-level variables in both repositories:
 
 - `AZURE_ACR_NAME`
 - `AZURE_BACKEND_APP_NAME` in the backend repository
@@ -40,6 +40,6 @@ Repository scope is required for variables checked by a job-level `if`; environm
 - `repo:PrashanthRavella/student-management-backend:environment:production`
 - `repo:PrashanthRavella/student-management-frontend:environment:production`
 
-The registry explicitly uses Azure's ABAC repository-permission mode. The Container Apps identity receives `Container Registry Repository Reader`; GitHub Actions receives `Container Registry Repository Writer`. Administrator registry credentials remain disabled.
+The registry explicitly uses Azure's ABAC repository-permission mode. The Container Apps identity receives `Container Registry Repository Reader`; GitHub Actions receives `Container Registry Repository Writer` on that registry and `Container Apps Contributor` on only the API and web apps. Administrator registry credentials remain disabled.
 
 This starting point is not suitable for personal, sensitive, or regulated student data: the API has no authentication, and PostgreSQL's `0.0.0.0` firewall rule accepts connections originating from Azure services outside this subscription. Add application authentication, a least-privilege database user, Container Apps VNet integration, and a private PostgreSQL endpoint before production use.
