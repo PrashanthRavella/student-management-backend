@@ -18,9 +18,9 @@ Run the initial infrastructure deployment interactively from an authenticated ad
 Create a protected GitHub environment named `production` in both repositories. Required environment secrets:
 
 - `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` for OIDC
-- `POSTGRES_ADMIN_PASSWORD` for the managed database
+- `POSTGRES_ADMIN_PASSWORD` in the backend repository for the initial managed-database deployment
 
-Required backend **repository-level** variables:
+The interactive deployment takes these values as Bicep parameters:
 
 - `AZURE_RESOURCE_GROUP` (for example `rg-student-portal-prod`)
 - `AZURE_LOCATION` (for example `centralus`)
@@ -31,6 +31,7 @@ Before deploying, create the resource group and register the required providers.
 
 After the infrastructure deployment finishes, copy its output names into repository-level variables in both repositories:
 
+- `AZURE_RESOURCE_GROUP`
 - `AZURE_ACR_NAME`
 - `AZURE_BACKEND_APP_NAME` in the backend repository
 - `AZURE_FRONTEND_APP_NAME` in the frontend repository
