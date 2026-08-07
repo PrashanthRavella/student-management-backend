@@ -23,11 +23,14 @@ jobs:
           RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
           LOCATION: ${{ vars.AZURE_LOCATION }}
           PREFIX: ${{ vars.AZURE_PREFIX }}
+          DEPLOYMENT_PRINCIPAL_OBJECT_ID: ${{ vars.AZURE_DEPLOYMENT_PRINCIPAL_OBJECT_ID }}
           POSTGRES_PASSWORD: ${{ secrets.POSTGRES_ADMIN_PASSWORD }}
         run: |
           test -n "$RESOURCE_GROUP"
           test -n "$LOCATION"
           test -n "$PREFIX"
+          [[ "$PREFIX" =~ ^[a-z][a-z0-9]{2,15}$ ]]
+          test -n "$DEPLOYMENT_PRINCIPAL_OBJECT_ID"
           test -n "$POSTGRES_PASSWORD"
 
       - name: Sign in to Azure with OIDC
@@ -37,11 +40,29 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Create resource group
+      - name: Verify resource group and providers
+        env:
+          RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+        run: |
+          az group show --name "$RESOURCE_GROUP" --output none
+          for provider in Microsoft.App Microsoft.ContainerRegistry Microsoft.DBforPostgreSQL Microsoft.ManagedIdentity; do
+            test "$(az provider show --namespace "$provider" --query registrationState --output tsv)" = "Registered"
+          done
+
+      - name: Preview infrastructure changes
         env:
           RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
           LOCATION: ${{ vars.AZURE_LOCATION }}
-        run: az group create --name "$RESOURCE_GROUP" --location "$LOCATION" --output none
+          PREFIX: ${{ vars.AZURE_PREFIX }}
+          DEPLOYMENT_PRINCIPAL_OBJECT_ID: ${{ vars.AZURE_DEPLOYMENT_PRINCIPAL_OBJECT_ID }}
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_ADMIN_PASSWORD }}
+        run: |
+          az deployment group what-if \
+            --resource-group "$RESOURCE_GROUP" \
+            --template-file infra/main.bicep \
+            --parameters prefix="$PREFIX" location="$LOCATION" deploymentPrincipalObjectId="$DEPLOYMENT_PRINCIPAL_OBJECT_ID" dbAdminPassword="$POSTGRES_PASSWORD" \
+            --result-format ResourceIdOnly \
+            --output table
 
       - name: Deploy Bicep template
         id: deploy
@@ -49,13 +70,14 @@ jobs:
           RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
           LOCATION: ${{ vars.AZURE_LOCATION }}
           PREFIX: ${{ vars.AZURE_PREFIX }}
+          DEPLOYMENT_PRINCIPAL_OBJECT_ID: ${{ vars.AZURE_DEPLOYMENT_PRINCIPAL_OBJECT_ID }}
           POSTGRES_PASSWORD: ${{ secrets.POSTGRES_ADMIN_PASSWORD }}
         run: |
           outputs=$(az deployment group create \
             --name "student-portal-${GITHUB_RUN_NUMBER}" \
             --resource-group "$RESOURCE_GROUP" \
             --template-file infra/main.bicep \
-            --parameters prefix="$PREFIX" location="$LOCATION" dbAdminPassword="$POSTGRES_PASSWORD" \
+            --parameters prefix="$PREFIX" location="$LOCATION" deploymentPrincipalObjectId="$DEPLOYMENT_PRINCIPAL_OBJECT_ID" dbAdminPassword="$POSTGRES_PASSWORD" \
             --query properties.outputs \
             --output json)
           echo "acr_name=$(jq -r '.acrName.value' <<< "$outputs")" >> "$GITHUB_OUTPUT"
