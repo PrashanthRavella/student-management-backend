@@ -6,6 +6,9 @@ param prefix string
 @description('Azure region for all resources.')
 param location string = resourceGroup().location
 
+@description('Object ID of the GitHub Actions service principal that pushes deployment images.')
+param deploymentPrincipalObjectId string
+
 @description('PostgreSQL administrator login.')
 param dbAdminLogin string = 'studentadmin'
 
@@ -26,12 +29,16 @@ var frontendAppName = '${prefix}-web-${suffix}'
 var postgresName = take(toLower('${prefix}-pg-${suffix}'), 63)
 var databaseName = 'student_management'
 var placeholderImage = 'mcr.microsoft.com/azuredocs/containerapps-helloworld:latest'
-var acrPullRoleDefinitionId = subscriptionResourceId(
+var repositoryReaderRoleDefinitionId = subscriptionResourceId(
   'Microsoft.Authorization/roleDefinitions',
-  '7f951dda-4ed3-4680-a7ca-43fe172d538d'
+  'b93aa761-3e63-49ed-ac28-beffa264f7ac'
+)
+var repositoryWriterRoleDefinitionId = subscriptionResourceId(
+  'Microsoft.Authorization/roleDefinitions',
+  '2a1e307c-b015-4ebd-883e-5b7698a07328'
 )
 
-resource registry 'Microsoft.ContainerRegistry/registries@2023-07-01' = {
+resource registry 'Microsoft.ContainerRegistry/registries@2025-11-01' = {
   name: registryName
   location: location
   sku: {
@@ -40,6 +47,7 @@ resource registry 'Microsoft.ContainerRegistry/registries@2023-07-01' = {
   properties: {
     adminUserEnabled: false
     publicNetworkAccess: 'Enabled'
+    roleAssignmentMode: 'AbacRepositoryPermissions'
   }
 }
 
@@ -48,13 +56,23 @@ resource pullIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-
   location: location
 }
 
-resource acrPullAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(registry.id, pullIdentity.id, acrPullRoleDefinitionId)
+resource repositoryReaderAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(registry.id, pullIdentity.id, repositoryReaderRoleDefinitionId)
   scope: registry
   properties: {
     principalId: pullIdentity.properties.principalId
     principalType: 'ServicePrincipal'
-    roleDefinitionId: acrPullRoleDefinitionId
+    roleDefinitionId: repositoryReaderRoleDefinitionId
+  }
+}
+
+resource repositoryWriterAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(registry.id, deploymentPrincipalObjectId, repositoryWriterRoleDefinitionId)
+  scope: registry
+  properties: {
+    principalId: deploymentPrincipalObjectId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: repositoryWriterRoleDefinitionId
   }
 }
 
@@ -170,12 +188,13 @@ resource backend 'Microsoft.App/containerApps@2025-01-01' = {
       ]
       scale: {
         minReplicas: minReplicas
-        maxReplicas: 3
+        maxReplicas: 1
       }
     }
   }
   dependsOn: [
-    acrPullAssignment
+    repositoryReaderAssignment
+    repositoryWriterAssignment
     database
     azureServicesFirewall
   ]
@@ -231,7 +250,7 @@ resource frontend 'Microsoft.App/containerApps@2025-01-01' = {
     }
   }
   dependsOn: [
-    acrPullAssignment
+    repositoryReaderAssignment
   ]
 }
 
