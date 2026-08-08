@@ -37,6 +37,10 @@ var repositoryWriterRoleDefinitionId = subscriptionResourceId(
   'Microsoft.Authorization/roleDefinitions',
   '2a1e307c-b015-4ebd-883e-5b7698a07328'
 )
+var containerAppsContributorRoleDefinitionId = subscriptionResourceId(
+  'Microsoft.Authorization/roleDefinitions',
+  '358470bc-b998-42bd-ab17-a7e34c199c0f'
+)
 
 resource registry 'Microsoft.ContainerRegistry/registries@2025-11-01' = {
   name: registryName
@@ -252,6 +256,26 @@ resource frontend 'Microsoft.App/containerApps@2025-01-01' = {
   dependsOn: [
     repositoryReaderAssignment
   ]
+}
+
+resource backendDeploymentAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(backend.id, deploymentPrincipalObjectId, containerAppsContributorRoleDefinitionId)
+  scope: backend
+  properties: {
+    principalId: deploymentPrincipalObjectId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: containerAppsContributorRoleDefinitionId
+  }
+}
+
+resource frontendDeploymentAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(frontend.id, deploymentPrincipalObjectId, containerAppsContributorRoleDefinitionId)
+  scope: frontend
+  properties: {
+    principalId: deploymentPrincipalObjectId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: containerAppsContributorRoleDefinitionId
+  }
 }
 
 output acrName string = registry.name
