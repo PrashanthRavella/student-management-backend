@@ -1,0 +1,29 @@
+# syntax=docker/dockerfile:1.7
+FROM node:24-alpine AS frontend-builder
+WORKDIR /web
+COPY --from=frontend package.json package-lock.json ./
+RUN npm ci
+COPY --from=frontend . .
+RUN npm run build
+
+FROM python:3.12-slim AS backend-builder
+WORKDIR /build
+COPY --from=backend pyproject.toml .
+COPY --from=backend app ./app
+RUN python -m pip install --no-cache-dir --prefix=/install .
+
+FROM python:3.12-slim AS runtime
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+RUN addgroup --system app && adduser --system --ingroup app app
+WORKDIR /app
+COPY --from=backend-builder /install /usr/local
+COPY --from=backend app ./app
+COPY --from=backend alembic ./alembic
+COPY --from=backend alembic.ini ./alembic.ini
+COPY --from=backend scripts ./scripts
+COPY --from=frontend-builder /web/dist ./static
+USER app
+EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"
+CMD ["/bin/sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]

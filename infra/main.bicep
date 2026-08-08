@@ -24,8 +24,7 @@ param minReplicas int = 0
 var suffix = take(uniqueString(subscription().id, resourceGroup().id, prefix), 8)
 var registryName = toLower(replace('${prefix}${suffix}acr', '-', ''))
 var environmentName = '${prefix}-env'
-var backendAppName = '${prefix}-api-${suffix}'
-var frontendAppName = '${prefix}-web-${suffix}'
+var portalAppName = '${prefix}-portal-${suffix}'
 var postgresName = take(toLower('${prefix}-pg-${suffix}'), 63)
 var databaseName = 'student_management'
 var placeholderImage = 'mcr.microsoft.com/azuredocs/containerapps-helloworld:latest'
@@ -137,8 +136,8 @@ resource database 'Microsoft.DBforPostgreSQL/flexibleServers/databases@2024-08-0
   }
 }
 
-resource backend 'Microsoft.App/containerApps@2025-01-01' = {
-  name: backendAppName
+resource portal 'Microsoft.App/containerApps@2025-01-01' = {
+  name: portalAppName
   location: location
   identity: {
     type: 'UserAssigned'
@@ -172,7 +171,7 @@ resource backend 'Microsoft.App/containerApps@2025-01-01' = {
     template: {
       containers: [
         {
-          name: 'api'
+          name: 'portal'
           image: placeholderImage
           env: [
             {
@@ -204,73 +203,9 @@ resource backend 'Microsoft.App/containerApps@2025-01-01' = {
   ]
 }
 
-resource frontend 'Microsoft.App/containerApps@2025-01-01' = {
-  name: frontendAppName
-  location: location
-  identity: {
-    type: 'UserAssigned'
-    userAssignedIdentities: {
-      '${pullIdentity.id}': {}
-    }
-  }
-  properties: {
-    managedEnvironmentId: containerEnvironment.id
-    configuration: {
-      activeRevisionsMode: 'Single'
-      ingress: {
-        external: true
-        targetPort: 8080
-        transport: 'auto'
-        allowInsecure: false
-      }
-      registries: [
-        {
-          server: registry.properties.loginServer
-          identity: pullIdentity.id
-        }
-      ]
-    }
-    template: {
-      containers: [
-        {
-          name: 'web'
-          image: placeholderImage
-          env: [
-            {
-              name: 'API_UPSTREAM'
-              value: 'https://${backend.properties.configuration.ingress.fqdn}'
-            }
-          ]
-          resources: {
-            cpu: json('0.5')
-            memory: '1Gi'
-          }
-        }
-      ]
-      scale: {
-        minReplicas: minReplicas
-        maxReplicas: 3
-      }
-    }
-  }
-  dependsOn: [
-    repositoryReaderAssignment
-  ]
-}
-
-resource backendDeploymentAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(backend.id, deploymentPrincipalObjectId, containerAppsContributorRoleDefinitionId)
-  scope: backend
-  properties: {
-    principalId: deploymentPrincipalObjectId
-    principalType: 'ServicePrincipal'
-    roleDefinitionId: containerAppsContributorRoleDefinitionId
-  }
-}
-
-resource frontendDeploymentAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(frontend.id, deploymentPrincipalObjectId, containerAppsContributorRoleDefinitionId)
-  scope: frontend
+resource portalDeploymentAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(portal.id, deploymentPrincipalObjectId, containerAppsContributorRoleDefinitionId)
+  scope: portal
   properties: {
     principalId: deploymentPrincipalObjectId
     principalType: 'ServicePrincipal'
@@ -280,8 +215,6 @@ resource frontendDeploymentAssignment 'Microsoft.Authorization/roleAssignments@2
 
 output acrName string = registry.name
 output acrLoginServer string = registry.properties.loginServer
-output backendAppName string = backend.name
-output backendUrl string = 'https://${backend.properties.configuration.ingress.fqdn}'
-output frontendAppName string = frontend.name
-output frontendUrl string = 'https://${frontend.properties.configuration.ingress.fqdn}'
+output portalAppName string = portal.name
+output portalUrl string = 'https://${portal.properties.configuration.ingress.fqdn}'
 output postgresServerName string = postgres.name

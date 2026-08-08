@@ -127,7 +127,7 @@ Open the portal at `http://localhost:5173` and the API docs at `http://localhost
 
 ## Azure deployment
 
-Azure resources are declared in `infra/main.bicep`: Azure Container Registry, separate API/web Container Apps, and Azure Database for PostgreSQL Flexible Server 17. See `infra/README.md` for the required GitHub environment secrets, repository variables, OIDC trust, Azure roles, initial infrastructure run, security limitations, and deployment order.
+Azure resources are declared in `infra/main.bicep`: Azure Container Registry, one unified portal Container App, and Azure Database for PostgreSQL Flexible Server 17. See `infra/README.md` for the required GitHub environment secrets, repository variables, OIDC trust, Azure roles, initial infrastructure run, security limitations, and deployment order.
 
 The database connection string is stored as a Container Apps secret and is never written to source control or workflow logs. The container applies Alembic migrations before starting Uvicorn. The production health check is `GET /health`.
 

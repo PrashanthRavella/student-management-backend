@@ -20,15 +20,23 @@ jobs:
     if: >-
       (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success') &&
       vars.AZURE_ACR_NAME != '' &&
-      vars.AZURE_BACKEND_APP_NAME != '' &&
+      vars.AZURE_PORTAL_APP_NAME != '' &&
       vars.AZURE_RESOURCE_GROUP != ''
     runs-on: ubuntu-latest
     environment: production
     steps:
-      - name: Check out verified revision
+      - name: Check out verified backend revision
         uses: actions/checkout@v7
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          path: backend
+
+      - name: Check out frontend
+        uses: actions/checkout@v7
+        with:
+          repository: PrashanthRavella/student-management-frontend
+          ref: main
+          path: frontend
 
       - name: Sign in to Azure with OIDC
         uses: azure/login@v2
@@ -44,30 +52,44 @@ jobs:
         run: |
           test -n "$ACR_NAME"
           az acr login --name "$ACR_NAME"
-          docker build --tag "$ACR_NAME.azurecr.io/student-management-api:$IMAGE_TAG" .
-          docker push "$ACR_NAME.azurecr.io/student-management-api:$IMAGE_TAG"
+          docker build \
+            --file backend/Dockerfile.unified \
+            --build-context backend=backend \
+            --build-context frontend=frontend \
+            --tag "$ACR_NAME.azurecr.io/student-management-portal:$IMAGE_TAG" \
+            .
+          docker push "$ACR_NAME.azurecr.io/student-management-portal:$IMAGE_TAG"
 
       - name: Deploy Container App revision
         env:
           ACR_NAME: ${{ vars.AZURE_ACR_NAME }}
-          APP_NAME: ${{ vars.AZURE_BACKEND_APP_NAME }}
+          APP_NAME: ${{ vars.AZURE_PORTAL_APP_NAME }}
           RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
           IMAGE_TAG: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
           test -n "$APP_NAME"
           test -n "$RESOURCE_GROUP"
           az extension add --name containerapp --upgrade --yes
+          az containerapp ingress update \
+            --name "$APP_NAME" \
+            --resource-group "$RESOURCE_GROUP" \
+            --target-port 8000 \
+            --output none
           az containerapp update \
             --name "$APP_NAME" \
             --resource-group "$RESOURCE_GROUP" \
-            --image "$ACR_NAME.azurecr.io/student-management-api:$IMAGE_TAG" \
+            --image "$ACR_NAME.azurecr.io/student-management-portal:$IMAGE_TAG" \
             --revision-suffix "${IMAGE_TAG:0:7}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
             --output none
 
-      - name: Verify health
+      - name: Verify health and portal
         env:
-          APP_NAME: ${{ vars.AZURE_BACKEND_APP_NAME }}
+          APP_NAME: ${{ vars.AZURE_PORTAL_APP_NAME }}
           RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
         run: |
           fqdn=$(az containerapp show --name "$APP_NAME" --resource-group "$RESOURCE_GROUP" --query properties.configuration.ingress.fqdn --output tsv)
-          curl --fail --retry 12 --retry-all-errors --retry-delay 10 "https://$fqdn/health"
+          portal_url="https://$fqdn"
+          curl --fail --retry 12 --retry-all-errors --retry-delay 10 "$portal_url/health"
+          curl --fail --retry 12 --retry-all-errors --retry-delay 10 --output /dev/null "$portal_url/"
+          echo "### Production portal" >> "$GITHUB_STEP_SUMMARY"
+          echo "[$portal_url]($portal_url)" >> "$GITHUB_STEP_SUMMARY"
