@@ -9,7 +9,16 @@ from sqlalchemy.orm import Session, sessionmaker
 os.environ.setdefault("DATABASE_URL", "sqlite+pysqlite:///:memory:")
 
 from app.core.database import Base, get_db  # noqa: E402
+from app.core.security import hash_password  # noqa: E402
 from app.main import app  # noqa: E402
+from app.models.academic import Course, Enrollment, GradeDetail  # noqa: E402
+from app.models.auth import (  # noqa: E402
+    AuditEvent,
+    ParentStudentLink,
+    TeacherStudentAssignment,
+    User,
+    UserSession,
+)
 from app.models.student import Student  # noqa: E402
 
 
@@ -35,6 +44,14 @@ async def client(
     test_session_factory: sessionmaker[Session],
 ) -> AsyncGenerator[AsyncClient, None]:
     with test_session_factory() as cleanup_session:
+        cleanup_session.execute(delete(AuditEvent))
+        cleanup_session.execute(delete(GradeDetail))
+        cleanup_session.execute(delete(Enrollment))
+        cleanup_session.execute(delete(Course))
+        cleanup_session.execute(delete(ParentStudentLink))
+        cleanup_session.execute(delete(TeacherStudentAssignment))
+        cleanup_session.execute(delete(UserSession))
+        cleanup_session.execute(delete(User))
         cleanup_session.execute(delete(Student))
         cleanup_session.commit()
 
@@ -48,6 +65,34 @@ async def client(
     ) as test_client:
         yield test_client
     app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def admin_user(test_session_factory: sessionmaker[Session]) -> User:
+    with test_session_factory() as database:
+        user = User(
+            email="admin@example.edu",
+            password_hash=hash_password("SecureAdminPass123!"),
+            role="Admin",
+            is_active=True,
+        )
+        database.add(user)
+        database.commit()
+        database.refresh(user)
+        database.expunge(user)
+        return user
+
+
+@pytest.fixture
+async def admin_client(client: AsyncClient, admin_user: User) -> AsyncClient:
+    response = await client.post(
+        "/api/v1/auth/login",
+        json={"email": admin_user.email, "password": "SecureAdminPass123!"},
+    )
+    assert response.status_code == 200
+    csrf = client.cookies.get("student_portal_csrf")
+    client.headers["X-CSRF-Token"] = csrf
+    return client
 
 
 @pytest.fixture

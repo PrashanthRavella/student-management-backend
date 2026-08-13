@@ -1,0 +1,44 @@
+name: Roll Back Container App
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        type: choice
+        options: [staging, production]
+        required: true
+      revision:
+        description: Exact known-good Container Apps revision name
+        required: true
+      reason:
+        description: Incident or rollback reason
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.target }}
+    steps:
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Validate and activate exact revision
+        env:
+          APP_NAME: ${{ vars.AZURE_PORTAL_APP_NAME }}
+          RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+          REVISION: ${{ inputs.revision }}
+        run: |
+          image=$(az containerapp revision show --name "$APP_NAME" --resource-group "$RESOURCE_GROUP" --revision "$REVISION" --query properties.template.containers[0].image -o tsv)
+          test -n "$image"
+          az containerapp revision activate --name "$APP_NAME" --resource-group "$RESOURCE_GROUP" --revision "$REVISION"
+          az containerapp ingress traffic set --name "$APP_NAME" --resource-group "$RESOURCE_GROUP" --revision-weight "$REVISION=100"
+          fqdn=$(az containerapp show --name "$APP_NAME" --resource-group "$RESOURCE_GROUP" --query properties.configuration.ingress.fqdn -o tsv)
+          curl --fail --show-error --retry 18 --retry-all-errors "https://$fqdn/ready"
+          curl --fail --show-error --output /dev/null "https://$fqdn/"
+          echo "Rolled back to $REVISION ($image). Reason: ${{ inputs.reason }}" >> "$GITHUB_STEP_SUMMARY"

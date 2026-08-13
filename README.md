@@ -4,6 +4,9 @@ FastAPI backend for a professional, beginner-friendly student CRUD portal. It pr
 
 ## Features
 
+- Secure administrator-created local accounts with revocable cookie sessions and CSRF protection
+- Admin, Teacher, Student, and Parent authorization with record-level access rules
+- Courses, enrollments, grade details, and security activity history
 - Create, read, replace, and delete student records
 - Unique student ID and email enforcement with HTTP 409 responses
 - Case-insensitive search by name, ID, or email
@@ -59,11 +62,14 @@ source .venv/bin/activate
 python -m pip install -e '.[dev]'
 docker compose up -d db
 alembic upgrade head
+python scripts/create_admin.py --email administrator@example.edu
 python scripts/seed_students.py
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
 Open `http://localhost:8000/docs`; the health endpoint is `http://localhost:8000/health`.
+
+The administrator creation command securely prompts for the initial password. Accounts are not self-registered. See [the Version 2 runbook](docs/VERSION_2_RUNBOOK.md) for the permission matrix, authentication design, staging release, and rollback procedure.
 
 ### Environment variables
 

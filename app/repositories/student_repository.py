@@ -46,8 +46,11 @@ class StudentRepository:
         sort_order: str,
         page: int,
         page_size: int,
+        allowed_ids: set[int] | None = None,
     ) -> tuple[list[Student], int]:
         statement = select(Student)
+        if allowed_ids is not None:
+            statement = statement.where(Student.id.in_(allowed_ids))
         if search:
             term = f"%{search.strip().lower()}%"
             statement = statement.where(
@@ -94,14 +97,18 @@ class StudentRepository:
         self.database.delete(student)
         self.database.flush()
 
-    def dashboard_summary(self) -> dict[str, object]:
+    def dashboard_summary(self, allowed_ids: set[int] | None = None) -> dict[str, object]:
+        scope = [] if allowed_ids is None else [Student.id.in_(allowed_ids)]
         status_counts = dict(
             self.database.execute(
-                select(Student.status, func.count(Student.id)).group_by(Student.status)
+                select(Student.status, func.count(Student.id))
+                .where(*scope)
+                .group_by(Student.status)
             ).all()
         )
         department_rows = self.database.execute(
             select(Student.department, func.count(Student.id))
+            .where(*scope)
             .group_by(Student.department)
             .order_by(func.count(Student.id).desc(), Student.department.asc())
         ).all()
@@ -109,7 +116,7 @@ class StudentRepository:
         month_start = datetime(now.year, now.month, 1, tzinfo=timezone.utc)
         new_this_month = (
             self.database.scalar(
-                select(func.count(Student.id)).where(Student.created_at >= month_start)
+                select(func.count(Student.id)).where(Student.created_at >= month_start, *scope)
             )
             or 0
         )

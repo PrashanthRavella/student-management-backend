@@ -13,48 +13,49 @@ async def create_student(client: AsyncClient, payload: dict[str, str | None]) ->
 
 
 async def test_create_valid_student(
-    client: AsyncClient, student_payload: dict[str, str | None]
+    admin_client: AsyncClient, student_payload: dict[str, str | None]
 ) -> None:
-    student = await create_student(client, student_payload)
+    student = await create_student(admin_client, student_payload)
     assert student["student_id"] == "STU9001"
     assert student["email"] == "prashanth.rao@example.edu"
     assert isinstance(student["id"], int)
 
 
 async def test_reject_invalid_email(
-    client: AsyncClient, student_payload: dict[str, str | None]
+    admin_client: AsyncClient, student_payload: dict[str, str | None]
 ) -> None:
     student_payload["email"] = "not-an-email"
-    response = await client.post("/api/v1/students", json=student_payload)
+    response = await admin_client.post("/api/v1/students", json=student_payload)
     assert response.status_code == 422
 
 
 async def test_reject_duplicate_student_id(
-    client: AsyncClient, student_payload: dict[str, str | None]
+    admin_client: AsyncClient, student_payload: dict[str, str | None]
 ) -> None:
-    await create_student(client, student_payload)
+    await create_student(admin_client, student_payload)
     duplicate = deepcopy(student_payload)
     duplicate["email"] = "another.student@example.edu"
-    response = await client.post("/api/v1/students", json=duplicate)
+    response = await admin_client.post("/api/v1/students", json=duplicate)
     assert response.status_code == 409
     assert "Student ID" in response.json()["detail"]
 
 
 async def test_reject_duplicate_email_case_insensitively(
-    client: AsyncClient, student_payload: dict[str, str | None]
+    admin_client: AsyncClient, student_payload: dict[str, str | None]
 ) -> None:
-    await create_student(client, student_payload)
+    await create_student(admin_client, student_payload)
     duplicate = deepcopy(student_payload)
     duplicate["student_id"] = "STU9002"
     duplicate["email"] = "PRASHANTH.RAO@EXAMPLE.EDU"
-    response = await client.post("/api/v1/students", json=duplicate)
+    response = await admin_client.post("/api/v1/students", json=duplicate)
     assert response.status_code == 409
     assert "Email" in response.json()["detail"]
 
 
 async def test_list_search_filter_sort_and_paginate(
-    client: AsyncClient, student_payload: dict[str, str | None]
+    admin_client: AsyncClient, student_payload: dict[str, str | None]
 ) -> None:
+    client = admin_client
     await create_student(client, student_payload)
     second = deepcopy(student_payload)
     second.update(
@@ -89,8 +90,9 @@ async def test_list_search_filter_sort_and_paginate(
 
 
 async def test_get_student_and_missing_student(
-    client: AsyncClient, student_payload: dict[str, str | None]
+    admin_client: AsyncClient, student_payload: dict[str, str | None]
 ) -> None:
+    client = admin_client
     created = await create_student(client, student_payload)
     response = await client.get(f"/api/v1/students/{created['id']}")
     assert response.status_code == 200
@@ -101,7 +103,10 @@ async def test_get_student_and_missing_student(
     assert "not found" in missing.json()["detail"]
 
 
-async def test_update_student(client: AsyncClient, student_payload: dict[str, str | None]) -> None:
+async def test_update_student(
+    admin_client: AsyncClient, student_payload: dict[str, str | None]
+) -> None:
+    client = admin_client
     created = await create_student(client, student_payload)
     student_payload.update({"first_name": "Updated", "status": "Inactive"})
     response = await client.put(f"/api/v1/students/{created['id']}", json=student_payload)
@@ -110,7 +115,10 @@ async def test_update_student(client: AsyncClient, student_payload: dict[str, st
     assert response.json()["status"] == "Inactive"
 
 
-async def test_delete_student(client: AsyncClient, student_payload: dict[str, str | None]) -> None:
+async def test_delete_student(
+    admin_client: AsyncClient, student_payload: dict[str, str | None]
+) -> None:
+    client = admin_client
     created = await create_student(client, student_payload)
     response = await client.delete(f"/api/v1/students/{created['id']}")
     assert response.status_code == 204
@@ -118,8 +126,9 @@ async def test_delete_student(client: AsyncClient, student_payload: dict[str, st
 
 
 async def test_dashboard_summary(
-    client: AsyncClient, student_payload: dict[str, str | None]
+    admin_client: AsyncClient, student_payload: dict[str, str | None]
 ) -> None:
+    client = admin_client
     await create_student(client, student_payload)
     second = deepcopy(student_payload)
     second.update(

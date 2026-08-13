@@ -39,7 +39,10 @@ jobs:
       - name: Compile Azure infrastructure
         run: az bicep build --file infra/main.bicep --outfile /tmp/student-management-main.json
       - name: Run migrations
-        run: alembic upgrade head
+        run: |
+          alembic upgrade head
+          alembic downgrade 20260802_0001
+          alembic upgrade head
       - name: Run tests
         run: pytest -ra
 

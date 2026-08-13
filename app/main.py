@@ -5,10 +5,12 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 
-from app.api.routes import dashboard, health, students
+from app.api.routes import academics, auth, dashboard, health, students
 from app.core.config import get_settings
 
-_BACKEND_ROUTE_PREFIXES = frozenset({"api", "docs", "health", "openapi.json", "redoc"})
+_BACKEND_ROUTE_PREFIXES = frozenset(
+    {"api", "docs", "health", "live", "openapi.json", "ready", "redoc", "version"}
+)
 
 
 def _add_frontend_routes(application: FastAPI, frontend_dir: Path) -> None:
@@ -41,8 +43,8 @@ def create_app(frontend_dir: Path | None = None) -> FastAPI:
     settings = get_settings()
     application = FastAPI(
         title=settings.app_name,
-        version="1.0.0",
-        description="Student CRUD, search, filtering, pagination, and dashboard API.",
+        version="2.0.0",
+        description="Role-scoped student, course, grade, and account management API.",
     )
     application.add_middleware(
         CORSMiddleware,
@@ -52,8 +54,11 @@ def create_app(frontend_dir: Path | None = None) -> FastAPI:
         allow_headers=["*"],
     )
     application.include_router(health.router)
+    application.include_router(auth.router, prefix="/api/v1")
+    application.include_router(auth.users_router, prefix="/api/v1")
     application.include_router(students.router, prefix="/api/v1")
     application.include_router(dashboard.router, prefix="/api/v1")
+    application.include_router(academics.router, prefix="/api/v1")
     _add_frontend_routes(
         application,
         frontend_dir or Path(__file__).resolve().parent.parent / "static",

@@ -1,0 +1,154 @@
+name: Version 2 Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Protected GitHub environment and Azure target
+        type: choice
+        options: [staging, production]
+        required: true
+      version:
+        description: Semantic version, for example v2.0.0-rc.1 or v2.0.0
+        required: true
+      frontend_ref:
+        description: Exact frontend commit SHA or protected tag
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: version-2-${{ inputs.target }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.target }}
+    steps:
+      - name: Validate immutable inputs
+        env:
+          VERSION: ${{ inputs.version }}
+          FRONTEND_REF: ${{ inputs.frontend_ref }}
+        run: |
+          [[ "$VERSION" =~ ^v2\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]
+          [[ "$FRONTEND_REF" =~ ^[0-9a-f]{40}$|^v2\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]
+
+      - uses: actions/checkout@v7
+        with:
+          path: backend
+
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository_owner }}/student-management-frontend
+          ref: ${{ inputs.frontend_ref }}
+          path: frontend
+
+      - name: Resolve release commits
+        id: refs
+        run: |
+          echo "backend=$(git -C backend rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "frontend=$(git -C frontend rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Build immutable unified image
+        env:
+          ACR_NAME: ${{ vars.AZURE_ACR_NAME }}
+          VERSION: ${{ inputs.version }}
+          BACKEND_SHA: ${{ steps.refs.outputs.backend }}
+          FRONTEND_SHA: ${{ steps.refs.outputs.frontend }}
+        run: |
+          az acr login --name "$ACR_NAME"
+          image="$ACR_NAME.azurecr.io/student-management-portal"
+          docker build --file backend/Dockerfile.unified \
+            --build-context backend=backend --build-context frontend=frontend \
+            --tag "$image:$VERSION" --tag "$image:$BACKEND_SHA" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.revision=$BACKEND_SHA" \
+            --label "student.portal.frontend.revision=$FRONTEND_SHA" .
+          echo "IMAGE=$image:$VERSION" >> "$GITHUB_ENV"
+
+      - name: Scan image for high and critical vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}
+          format: table
+          exit-code: '1'
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+
+      - name: Push immutable image tags and capture digest
+        env:
+          ACR_NAME: ${{ vars.AZURE_ACR_NAME }}
+          VERSION: ${{ inputs.version }}
+          BACKEND_SHA: ${{ steps.refs.outputs.backend }}
+        run: |
+          image="$ACR_NAME.azurecr.io/student-management-portal"
+          docker push "$image:$VERSION"
+          docker push "$image:$BACKEND_SHA"
+          digest=$(az acr manifest show-metadata --registry "$ACR_NAME" --name "student-management-portal:$VERSION" --query digest -o tsv)
+          test -n "$digest"
+          image_digest="$image@$digest"
+          echo "IMAGE_DIGEST=$image_digest" >> "$GITHUB_ENV"
+          echo "Image digest: $image_digest" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Deploy candidate with no production traffic
+        env:
+          APP_NAME: ${{ vars.AZURE_PORTAL_APP_NAME }}
+          RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+          VERSION: ${{ inputs.version }}
+          BACKEND_SHA: ${{ steps.refs.outputs.backend }}
+        run: |
+          az extension add --name containerapp --upgrade --yes
+          old_revision=$(az containerapp show --name "$APP_NAME" --resource-group "$RESOURCE_GROUP" --query properties.latestReadyRevisionName -o tsv)
+          az containerapp ingress traffic set --name "$APP_NAME" --resource-group "$RESOURCE_GROUP" --revision-weight "$old_revision=100"
+          suffix="v2-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          az containerapp update --name "$APP_NAME" --resource-group "$RESOURCE_GROUP" \
+            --image "$IMAGE_DIGEST" --revision-suffix "$suffix" \
+            --set-env-vars "RELEASE_VERSION=$VERSION" "RELEASE_COMMIT=$BACKEND_SHA" --output none
+          new_revision=$(az containerapp show --name "$APP_NAME" --resource-group "$RESOURCE_GROUP" --query properties.latestRevisionName -o tsv)
+          echo "OLD_REVISION=$old_revision" >> "$GITHUB_ENV"
+          echo "NEW_REVISION=$new_revision" >> "$GITHUB_ENV"
+
+      - name: Smoke-test candidate revision
+        env:
+          APP_NAME: ${{ vars.AZURE_PORTAL_APP_NAME }}
+          RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+        run: |
+          az containerapp revision label add --name "$APP_NAME" --resource-group "$RESOURCE_GROUP" --revision "$NEW_REVISION" --label candidate --output none
+          fqdn=$(az containerapp show --name "$APP_NAME" --resource-group "$RESOURCE_GROUP" --query properties.configuration.ingress.fqdn -o tsv)
+          candidate_url="https://candidate---$fqdn"
+          curl_args=(--fail --show-error --retry 18 --retry-all-errors --retry-delay 10 --retry-max-time 300 --connect-timeout 10 --max-time 30)
+          curl "${curl_args[@]}" "$candidate_url/ready"
+          curl "${curl_args[@]}" "$candidate_url/version" | grep -F "${{ inputs.version }}"
+          curl "${curl_args[@]}" --output /dev/null "$candidate_url/"
+
+      - name: Shift traffic to verified revision
+        env:
+          APP_NAME: ${{ vars.AZURE_PORTAL_APP_NAME }}
+          RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+        run: |
+          az containerapp ingress traffic set --name "$APP_NAME" --resource-group "$RESOURCE_GROUP" --revision-weight "$NEW_REVISION=100" "$OLD_REVISION=0"
+
+      - name: Post-deployment checks
+        env:
+          APP_NAME: ${{ vars.AZURE_PORTAL_APP_NAME }}
+          RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+        run: |
+          fqdn=$(az containerapp show --name "$APP_NAME" --resource-group "$RESOURCE_GROUP" --query properties.configuration.ingress.fqdn -o tsv)
+          curl --fail --show-error --retry 12 --retry-all-errors "https://$fqdn/ready"
+          curl --fail --show-error "https://$fqdn/version" | grep -F "${{ inputs.version }}"
+
+      - name: Restore traffic when deployment validation fails
+        if: failure() && env.OLD_REVISION != ''
+        env:
+          APP_NAME: ${{ vars.AZURE_PORTAL_APP_NAME }}
+          RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+        run: az containerapp ingress traffic set --name "$APP_NAME" --resource-group "$RESOURCE_GROUP" --revision-weight "$OLD_REVISION=100"

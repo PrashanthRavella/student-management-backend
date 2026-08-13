@@ -2,7 +2,9 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
 
-from app.api.dependencies import StudentServiceDependency
+from app.api.access import accessible_student_ids, require_student_access
+from app.api.dependencies import AuthDependency, CsrfDependency, StudentServiceDependency
+from app.core.audit import add_audit_event
 from app.schemas.student import StudentCreate, StudentPage, StudentResponse, StudentUpdate
 from app.services.student_service import StudentConflictError, StudentNotFoundError
 
@@ -20,6 +22,7 @@ def conflict_error(exc: StudentConflictError) -> HTTPException:
 @router.get("", response_model=StudentPage)
 async def list_students(
     service: StudentServiceDependency,
+    auth: AuthDependency,
     search: str | None = Query(default=None, max_length=200),
     department: str | None = Query(default=None, max_length=100),
     status_filter: Literal["Active", "Inactive", "Graduated", "Suspended"] | None = Query(
@@ -48,11 +51,15 @@ async def list_students(
         sort_order=sort_order,
         page=page,
         page_size=page_size,
+        allowed_ids=accessible_student_ids(service.database, auth.user),
     )
 
 
 @router.get("/{student_pk}", response_model=StudentResponse)
-async def get_student(student_pk: int, service: StudentServiceDependency) -> StudentResponse:
+async def get_student(
+    student_pk: int, service: StudentServiceDependency, auth: AuthDependency
+) -> StudentResponse:
+    require_student_access(service.database, auth.user, student_pk)
     try:
         return StudentResponse.model_validate(service.get(student_pk))
     except StudentNotFoundError as exc:
@@ -60,19 +67,46 @@ async def get_student(student_pk: int, service: StudentServiceDependency) -> Stu
 
 
 @router.post("", response_model=StudentResponse, status_code=status.HTTP_201_CREATED)
-async def create_student(data: StudentCreate, service: StudentServiceDependency) -> StudentResponse:
+async def create_student(
+    data: StudentCreate, service: StudentServiceDependency, auth: CsrfDependency
+) -> StudentResponse:
+    if auth.user.role != "Admin":
+        raise HTTPException(status_code=403, detail="Permission denied")
     try:
-        return StudentResponse.model_validate(service.create(data))
+        student = service.create(data)
+        add_audit_event(
+            service.database,
+            action="student.create",
+            actor_user_id=auth.user.id,
+            target_type="student",
+            target_id=student.id,
+        )
+        service.database.commit()
+        return StudentResponse.model_validate(student)
     except StudentConflictError as exc:
         raise conflict_error(exc) from exc
 
 
 @router.put("/{student_pk}", response_model=StudentResponse)
 async def update_student(
-    student_pk: int, data: StudentUpdate, service: StudentServiceDependency
+    student_pk: int,
+    data: StudentUpdate,
+    service: StudentServiceDependency,
+    auth: CsrfDependency,
 ) -> StudentResponse:
+    if auth.user.role != "Admin":
+        raise HTTPException(status_code=403, detail="Permission denied")
     try:
-        return StudentResponse.model_validate(service.update(student_pk, data))
+        student = service.update(student_pk, data)
+        add_audit_event(
+            service.database,
+            action="student.update",
+            actor_user_id=auth.user.id,
+            target_type="student",
+            target_id=student.id,
+        )
+        service.database.commit()
+        return StudentResponse.model_validate(student)
     except StudentNotFoundError as exc:
         raise not_found_error(exc) from exc
     except StudentConflictError as exc:
@@ -80,9 +114,21 @@ async def update_student(
 
 
 @router.delete("/{student_pk}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_student(student_pk: int, service: StudentServiceDependency) -> Response:
+async def delete_student(
+    student_pk: int, service: StudentServiceDependency, auth: CsrfDependency
+) -> Response:
+    if auth.user.role != "Admin":
+        raise HTTPException(status_code=403, detail="Permission denied")
     try:
         service.delete(student_pk)
     except StudentNotFoundError as exc:
         raise not_found_error(exc) from exc
+    add_audit_event(
+        service.database,
+        action="student.delete",
+        actor_user_id=auth.user.id,
+        target_type="student",
+        target_id=student_pk,
+    )
+    service.database.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

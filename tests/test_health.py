@@ -13,6 +13,14 @@ async def test_health_endpoint(client: AsyncClient) -> None:
     assert response.json() == {"status": "ok"}
 
 
+async def test_readiness_and_version_endpoints(client: AsyncClient) -> None:
+    assert (await client.get("/live")).json() == {"status": "ok"}
+    assert (await client.get("/ready")).json() == {"status": "ready"}
+    version = (await client.get("/version")).json()
+    assert version["version"]
+    assert version["commit"]
+
+
 async def test_api_documentation_is_available(client: AsyncClient) -> None:
     assert (await client.get("/docs")).status_code == 200
     assert (await client.get("/openapi.json")).status_code == 200

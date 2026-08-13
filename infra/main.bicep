@@ -148,7 +148,7 @@ resource portal 'Microsoft.App/containerApps@2025-01-01' = {
   properties: {
     managedEnvironmentId: containerEnvironment.id
     configuration: {
-      activeRevisionsMode: 'Single'
+      activeRevisionsMode: 'Multiple'
       ingress: {
         external: true
         targetPort: 8000
@@ -181,6 +181,40 @@ resource portal 'Microsoft.App/containerApps@2025-01-01' = {
             {
               name: 'DATABASE_URL'
               secretRef: 'database-url'
+            }
+            {
+              name: 'RELEASE_VERSION'
+              value: 'infrastructure-placeholder'
+            }
+            {
+              name: 'RELEASE_COMMIT'
+              value: 'unknown'
+            }
+          ]
+          probes: [
+            {
+              type: 'Startup'
+              httpGet: { path: '/live', port: 8000, scheme: 'HTTP' }
+              initialDelaySeconds: 2
+              periodSeconds: 2
+              timeoutSeconds: 2
+              failureThreshold: 60
+            }
+            {
+              type: 'Liveness'
+              httpGet: { path: '/live', port: 8000, scheme: 'HTTP' }
+              initialDelaySeconds: 10
+              periodSeconds: 10
+              timeoutSeconds: 5
+              failureThreshold: 3
+            }
+            {
+              type: 'Readiness'
+              httpGet: { path: '/ready', port: 8000, scheme: 'HTTP' }
+              initialDelaySeconds: 5
+              periodSeconds: 5
+              timeoutSeconds: 3
+              failureThreshold: 12
             }
           ]
           resources: {

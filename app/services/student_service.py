@@ -68,6 +68,9 @@ class StudentService:
             sort_order=sort_order,
             page=page,
             page_size=page_size,
+            allowed_ids=(
+                filters.get("allowed_ids") if isinstance(filters.get("allowed_ids"), set) else None
+            ),
         )
         return StudentPage(
             items=items,
@@ -90,5 +93,5 @@ class StudentService:
         self.repository.delete(student)
         self._commit()
 
-    def dashboard(self) -> DashboardSummary:
-        return DashboardSummary.model_validate(self.repository.dashboard_summary())
+    def dashboard(self, allowed_ids: set[int] | None = None) -> DashboardSummary:
+        return DashboardSummary.model_validate(self.repository.dashboard_summary(allowed_ids))
